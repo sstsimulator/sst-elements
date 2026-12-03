@@ -58,6 +58,7 @@
 #include <string.h>
 
 #include <mercury/common/errors.h>
+#include <rdma/fabric.h>
 #include <sumi/message.h>
 #include <sumi/transport.h>
 #include <sumi/sim_transport.h>
@@ -92,6 +93,24 @@ class FabricMessage : public SST::Iris::sumi::Message {
 
   void* context() const {
     return context_;
+  }
+
+  // The NIC builds send-completion acks with cloneInjectionAck(). Without
+  // this override the ack is a sliced SST::Iris::sumi::Message, and the CQ
+  // read (which static_casts to FabricMessage) reads tag/flags/context from
+  // past the end of the object, handing the app a garbage op_context.
+  SST::Hg::NetworkMessage* cloneInjectionAck() const override {
+    auto* cln = new FabricMessage(*this);
+    cln->convertToAck();
+    return cln;
+  }
+
+  // Called when an incoming send is matched to a posted receive: the CQ
+  // entry delivered to the receiver must carry the receiver's own context
+  // and FI_RECV (not the sender's context/FI_SEND).
+  void convertToRecvCompletion(void* recv_ctx) {
+    context_ = recv_ctx;
+    flags_ = (flags_ & ~uint64_t(FI_SEND)) | uint64_t(FI_RECV);
   }
 
  private:

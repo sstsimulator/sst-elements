@@ -284,12 +284,17 @@ extern "C" DIRECT_FN  int sumi_cq_open(struct fid_domain *domain, struct fi_cq_a
   return FI_SUCCESS;
 }
 
-void RecvQueue::finishMatch(void* buf, uint32_t size, FabricMessage *msg)
+void RecvQueue::finishMatch(void* buf, uint32_t size, void* context, FabricMessage *msg)
 {
   //found a match
+  msg->convertToRecvCompletion(context);
   if (size >= msg->payloadBytes()){
-    if (buf && msg->localBuffer()){
-      msg->matchRecv(buf);
+    // Posted sends arrive with their payload in the smsg buffer (see
+    // NetworkMessage::takeOffWire); copy it into the receiver's buffer. The
+    // message destructor frees the smsg buffer.
+    void* payload = msg->smsgBuffer();
+    if (buf && msg->payloadBytes() && isNonNullBuffer(payload)){
+      ::memcpy(buf, payload, msg->payloadBytes());
     }
     progress.incoming(msg);
   } else {
@@ -303,7 +308,7 @@ void RecvQueue::matchTaggedRecv(FabricMessage* msg){
     auto tmp = it++;
     TaggedRecv& r = *tmp;
     if (srcMatches(r.src_rank, msg) && matches(msg, r.tag, r.tag_ignore)){
-      finishMatch(r.buf, r.size, msg);
+      finishMatch(r.buf, r.size, r.context, msg);
       tagged_recvs.erase(tmp);
       return;
     }
@@ -312,32 +317,33 @@ void RecvQueue::matchTaggedRecv(FabricMessage* msg){
 }
 
 void RecvQueue::postRecv(uint32_t size, void* buf, uint64_t tag,
-                         uint64_t tag_ignore, bool tagged, uint32_t src_rank){
+                         uint64_t tag_ignore, bool tagged, uint32_t src_rank,
+                         void* context){
   if (tagged){
     // it++ in body so we can erase tmp
     for (auto it = unexp_tagged_recvs.begin(); it != unexp_tagged_recvs.end(); ){
       auto tmp = it++;
       FabricMessage* msg = *tmp;
       if (srcMatches(src_rank, msg) && matches(msg, tag, tag_ignore)){
-        finishMatch(buf, size, msg);
+        finishMatch(buf, size, context, msg);
         unexp_tagged_recvs.erase(tmp);
         return;
       }
     }
     //nothing matched
-    tagged_recvs.emplace_back(size, buf, tag, tag_ignore, src_rank);
+    tagged_recvs.emplace_back(size, buf, tag, tag_ignore, src_rank, context);
   } else {
     // it++ in body so we can erase tmp
     for (auto it = unexp_recvs.begin(); it != unexp_recvs.end(); ){
       auto tmp = it++;
       FabricMessage* msg = *tmp;
       if (srcMatches(src_rank, msg)){
-        finishMatch(buf, size, msg);
+        finishMatch(buf, size, context, msg);
         unexp_recvs.erase(tmp);
         return;
       }
     }
-    recvs.emplace_back(size, buf, src_rank);
+    recvs.emplace_back(size, buf, src_rank, context);
   }
 }
 
@@ -352,7 +358,7 @@ void RecvQueue::incoming(SST::Iris::sumi::Message* msg){
         auto tmp = it++;
         Recv& r = *tmp;
         if (srcMatches(r.src_rank, fmsg)){
-          finishMatch(r.buf, r.size, fmsg);
+          finishMatch(r.buf, r.size, r.context, fmsg);
           recvs.erase(tmp);
           return;
         }

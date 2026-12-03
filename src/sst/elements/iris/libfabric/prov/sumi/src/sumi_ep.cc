@@ -310,7 +310,7 @@ static ssize_t sstmaci_ep_recv(struct fid_ep* ep, void* buf, size_t len, fi_addr
   uint32_t src_rank = (src_addr == FI_ADDR_UNSPEC)
       ? RecvQueue::ANY_SRC
       : ADDR_RANK(src_addr);
-  rq->postRecv(len, buf, tag, tag_ignore, bool(flags & FI_TAGGED), src_rank);
+  rq->postRecv(len, buf, tag, tag_ignore, bool(flags & FI_TAGGED), src_rank, context);
 
   return 0;
 }
@@ -903,14 +903,27 @@ extern "C" DIRECT_FN  int sumi_ep_open(struct fid_domain *domain, struct fi_info
   return FI_SUCCESS;
 }
 
-DIRECT_FN STATIC ssize_t sumi_ep_cancel(fid_t fid, void *context)
-{
-  return -FI_ENOSYS;
-}
-
+// Cancel a posted receive identified by its context. Only receives can be
+// cancelled (sends complete as soon as they are injected). No FI_ECANCELED
+// error completion is generated: the one caller today (MVAPICH2's
+// MPID_nem_ofi_cm_finalize) completes the cancelled requests itself and
+// closes the CQ right after.
 ssize_t sumi_cancel(fid_t fid, void *context)
 {
-  return -FI_ENOSYS;
+  if (!fid || fid->fclass != FI_CLASS_EP) {
+    return -FI_EINVAL;
+  }
+  sumi_fid_ep* ep_impl = (sumi_fid_ep*) fid;
+  if (!ep_impl->recv_cq) {
+    return -FI_ENOENT;
+  }
+  RecvQueue* rq = (RecvQueue*) ep_impl->recv_cq->queue;
+  return rq->cancelRecv(context) ? 0 : -FI_ENOENT;
+}
+
+DIRECT_FN STATIC ssize_t sumi_ep_cancel(fid_t fid, void *context)
+{
+  return sumi_cancel(fid, context);
 }
 
 static int
