@@ -310,9 +310,7 @@ static ssize_t sstmaci_ep_recv(struct fid_ep* ep, void* buf, size_t len, fi_addr
   uint32_t src_rank = (src_addr == FI_ADDR_UNSPEC)
       ? RecvQueue::ANY_SRC
       : ADDR_RANK(src_addr);
-  rq->postRecv(len, buf, tag, tag_ignore, bool(flags & FI_TAGGED), src_rank, context);
-
-  return 0;
+  return rq->postRecv(len, buf, tag, tag_ignore, flags, src_rank, context);
 }
 
 DIRECT_FN STATIC ssize_t sumi_ep_recv(struct fid_ep *ep, void *buf, size_t len,
@@ -567,11 +565,14 @@ DIRECT_FN STATIC ssize_t sumi_ep_trecvmsg(struct fid_ep *ep,
 					  const struct fi_msg_tagged *msg,
 					  uint64_t flags)
 {
-  if (!msg || msg->iov_count < 1)
+  if (!msg)
     return -FI_EINVAL;
+  // iov_count == 0 is a zero-byte receive; MPICH's FI_PEEK passes
+  // msg_iov=NULL, iov_count=0. (Only the first iov is used.)
+  bool has_iov = msg->iov_count >= 1 && msg->msg_iov;
   return sstmaci_ep_recv(ep,
-                         msg->msg_iov[0].iov_base,
-                         msg->msg_iov[0].iov_len,
+                         has_iov ? msg->msg_iov[0].iov_base : nullptr,
+                         has_iov ? msg->msg_iov[0].iov_len : 0,
                          msg->addr,
                          msg->context,
                          msg->tag,

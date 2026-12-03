@@ -498,6 +498,7 @@ void _sumi_init(void);
 #include <mercury/operating_system/process/progress_queue.h>
 #include <sumi/message.h>
 #include <sumi_fabric.hpp>
+#include <map>
 
 struct ErrorDeallocate {
   template <class T, class Lambda>
@@ -563,6 +564,9 @@ struct RecvQueue {
   std::list<TaggedRecv> tagged_recvs;
   std::list<FabricMessage*> unexp_recvs;
   std::list<FabricMessage*> unexp_tagged_recvs;
+  // Unexpected tagged messages reserved by FI_PEEK|FI_CLAIM, keyed by the
+  // peek's context; consumed by a later FI_CLAIM receive with that context.
+  std::map<void*, FabricMessage*> claimed_recvs;
 
   SST::Hg::SingleProgressQueue<SST::Iris::sumi::Message> progress;
 
@@ -570,8 +574,14 @@ struct RecvQueue {
 
   void matchTaggedRecv(FabricMessage* msg);
 
-  void postRecv(uint32_t size, void* buf, uint64_t tag, uint64_t tag_ignore,
-                bool tagged, uint32_t src_rank, void* context);
+  // flags: FI_TAGGED, plus FI_PEEK / FI_CLAIM / FI_DISCARD for tagged recvs
+  int postRecv(uint32_t size, void* buf, uint64_t tag, uint64_t tag_ignore,
+               uint64_t flags, uint32_t src_rank, void* context);
+
+  // Tagged FI_PEEK [| FI_CLAIM]: always generates exactly one completion,
+  // either a recv completion for the match or an FI_ENOMSG error entry.
+  void peekTagged(uint64_t tag, uint64_t tag_ignore, uint32_t src_rank,
+                  void* context, bool claim);
 
   void incoming(SST::Iris::sumi::Message* msg);
 

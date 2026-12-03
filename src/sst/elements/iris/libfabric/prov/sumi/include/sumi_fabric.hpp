@@ -113,11 +113,62 @@ class FabricMessage : public SST::Iris::sumi::Message {
     flags_ = (flags_ & ~uint64_t(FI_SEND)) | uint64_t(FI_RECV);
   }
 
+  struct cq_event {};
+
+  // Synthetic CQ entry with no network message behind it (e.g. the FI_ENOMSG
+  // error completion of an FI_PEEK that found nothing).
+  FabricMessage(cq_event, void* ctx, uint64_t flags, int err) :
+    SST::Iris::sumi::Message(),
+    flags_(flags),
+    imm_data_(no_imm_data),
+    tag_(no_tag),
+    context_(ctx),
+    cq_err_(err)
+  {
+  }
+
+  // FI_PEEK hit: a recv completion describing this (still unexpected) message
+  // without consuming it. The payload stays with the original message.
+  FabricMessage* clonePeekCompletion(void* peek_ctx) const {
+    if (isNonNullBuffer(wireBuffer())){
+      sst_hg_abort_printf("sumi: FI_PEEK on a message still on the wire");
+    }
+    auto* cln = new FabricMessage(*this);
+    cln->clearSmsgBuffer();
+    cln->convertToRecvCompletion(peek_ctx);
+    return cln;
+  }
+
+  // Turn this completion into a CQ error entry (fi_cq_readerr). len is the
+  // number of bytes delivered, olen the number that did not fit.
+  void setCqError(int err, uint64_t len, uint64_t olen) {
+    cq_err_ = err;
+    cq_len_ = len;
+    cq_olen_ = olen;
+    has_cq_len_ = true;
+  }
+
+  int cqError() const {
+    return cq_err_;
+  }
+
+  uint64_t cqLen() const {
+    return has_cq_len_ ? cq_len_ : byteLength();
+  }
+
+  uint64_t cqOverflowLen() const {
+    return cq_olen_;
+  }
+
  private:
   uint64_t flags_;
   uint64_t imm_data_;
   uint64_t tag_;
   void* context_;
+  int cq_err_ = 0;           // FI_E* (positive) if this is an error completion
+  bool has_cq_len_ = false;
+  uint64_t cq_len_ = 0;
+  uint64_t cq_olen_ = 0;
 };
 
 class FabricTransport : public SST::Iris::sumi::SimTransport {
