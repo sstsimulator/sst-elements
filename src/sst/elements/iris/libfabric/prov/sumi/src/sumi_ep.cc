@@ -606,7 +606,15 @@ DIRECT_FN STATIC ssize_t sumi_ep_tsendmsg(struct fid_ep *ep,
 					  const struct fi_msg_tagged *msg,
 					  uint64_t flags)
 {
-  return -FI_ENOSYS;
+  /* Single-iov only, mirroring sumi_ep_trecvmsg. MPICH ch4 uses this for all
+   * non-inject tagged sends. Completion is always generated (no selective
+   * completion support), so FI_COMPLETION/FI_TRANSMIT_COMPLETE are implied. */
+  if (!msg || msg->iov_count != 1)
+    return msg ? -FI_ENOSYS : -FI_EINVAL;
+  uint64_t imm = (flags & FI_REMOTE_CQ_DATA) ? msg->data : FabricMessage::no_imm_data;
+  return sstmaci_ep_send(ep, msg->msg_iov[0].iov_base, msg->msg_iov[0].iov_len,
+                         msg->addr, msg->context, msg->tag, imm,
+                         FI_TAGGED | (flags & (FI_REMOTE_CQ_DATA | FI_INJECT)));
 }
 
 
