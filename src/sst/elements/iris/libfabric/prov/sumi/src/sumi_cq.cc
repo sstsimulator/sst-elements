@@ -99,7 +99,7 @@ static void* sstmaci_fill_cq_entry(enum fi_cq_format format, void* buf, FabricMe
     case FI_CQ_FORMAT_MSG: {
       fi_cq_msg_entry* entry = (fi_cq_msg_entry*) buf;
       entry->op_context = msg->context();
-      entry->len = msg->byteLength();
+      entry->len = fmsg->cqLen();
       entry->flags = fmsg->flags();
       entry++;
       return entry;
@@ -109,7 +109,7 @@ static void* sstmaci_fill_cq_entry(enum fi_cq_format format, void* buf, FabricMe
       entry->op_context = msg->context();
       entry->buf = msg->localBuffer();
       entry->data = fmsg->immData();
-      entry->len = msg->byteLength();
+      entry->len = fmsg->cqLen();
       entry->flags = fmsg->flags();
       entry++;
       return entry;
@@ -119,7 +119,7 @@ static void* sstmaci_fill_cq_entry(enum fi_cq_format format, void* buf, FabricMe
       entry->op_context = msg->context();
       entry->buf = msg->localBuffer();
       entry->data = fmsg->immData();
-      entry->len = msg->byteLength();
+      entry->len = fmsg->cqLen();
       entry->flags = fmsg->flags();
       entry->tag = fmsg->tag();
       entry++;
@@ -179,6 +179,12 @@ static ssize_t sstmaci_cq_read(bool blocking,
       }
       break;
     }
+    if (static_cast<FabricMessage*>(msg)->cqError()){
+      // Error entries are only returned by fi_cq_readerr. Hand back the
+      // completions read so far; the next read reports -FI_EAVAIL.
+      if (done) break;
+      return -FI_EAVAIL;
+    }
     if (src_addr){
       src_addr[done] = msg->sender();
     }
@@ -220,15 +226,46 @@ DIRECT_FN STATIC ssize_t sumi_cq_readerr(struct fid_cq *cq,
 					 struct fi_cq_err_entry *buf,
 					 uint64_t flags)
 {
-  //there are never any errors in the simulator!
-  return -FI_EINVAL;
+  if (!buf) return -FI_EINVAL;
+  sumi_fid_cq* cq_impl = (sumi_fid_cq*) cq;
+  RecvQueue* rq = (RecvQueue*) cq_impl->queue;
+  SST::Iris::sumi::Message* msg = rq->progress.front(false);
+  if (!msg) return -FI_EAGAIN;
+  FabricMessage* fmsg = static_cast<FabricMessage*>(msg);
+  if (!fmsg->cqError()) return -FI_EAGAIN;
+
+  // The caller owns err_data/err_data_size (FI_VERSION >= 1.5): we provide
+  // no provider-specific error data, so report a size of 0.
+  void* err_data = buf->err_data;
+  buf->op_context = fmsg->context();
+  buf->flags = fmsg->flags();
+  buf->len = fmsg->cqLen();
+  buf->buf = nullptr;
+  buf->data = fmsg->immData();
+  buf->tag = fmsg->tag();
+  buf->olen = fmsg->cqOverflowLen();
+  buf->err = fmsg->cqError();
+  buf->prov_errno = fmsg->cqError();
+  buf->err_data = err_data;
+  buf->err_data_size = 0;
+
+  rq->progress.pop();
+  delete fmsg;
+  return 1;
 }
 
 DIRECT_FN STATIC const char *sumi_cq_strerror(struct fid_cq *cq, int prov_errno,
 					      const void *prov_data, char *buf,
 					      size_t len)
 {
-	return NULL;
+  // prov_errno is always the FI_E* code itself
+  const char* str = fi_strerror(prov_errno);
+  if (buf && len){
+    strncpy(buf, str, len - 1);
+    buf[len - 1] = '\0';
+    return buf;
+  }
+  return str;
 }
 
 EXTERN_C DIRECT_FN STATIC  int sumi_cq_signal(struct fid_cq *cq)
@@ -284,17 +321,45 @@ extern "C" DIRECT_FN  int sumi_cq_open(struct fid_domain *domain, struct fi_cq_a
   return FI_SUCCESS;
 }
 
-void RecvQueue::finishMatch(void* buf, uint32_t size, FabricMessage *msg)
+void RecvQueue::finishMatch(void* buf, uint32_t size, void* context, FabricMessage *msg)
 {
   //found a match
-  if (size >= msg->payloadBytes()){
-    if (buf && msg->localBuffer()){
-      msg->matchRecv(buf);
-    }
-    progress.incoming(msg);
-  } else {
-    delete msg;
+  msg->convertToRecvCompletion(context);
+  // Posted sends arrive with their payload in the smsg buffer (see
+  // NetworkMessage::takeOffWire); copy it into the receiver's buffer. The
+  // message destructor frees the smsg buffer.
+  uint64_t bytes = msg->payloadBytes();
+  uint64_t ncopy = bytes < size ? bytes : size;
+  void* payload = msg->smsgBuffer();
+  if (buf && ncopy && isNonNullBuffer(payload)){
+    ::memcpy(buf, payload, ncopy);
   }
+  if (bytes > size){
+    // Truncated: deliver what fits and complete with an FI_ETRUNC error
+    // entry (previously the message was dropped and the recv never completed).
+    msg->setCqError(FI_ETRUNC, size, bytes - size);
+  }
+  progress.incoming(msg);
+}
+
+void RecvQueue::peekTagged(uint64_t tag, uint64_t tag_ignore, uint32_t src_rank,
+                           void* context, bool claim)
+{
+  for (auto it = unexp_tagged_recvs.begin(); it != unexp_tagged_recvs.end(); ++it){
+    FabricMessage* msg = *it;
+    if (srcMatches(src_rank, msg) && matches(msg, tag, tag_ignore)){
+      progress.incoming(msg->clonePeekCompletion(context));
+      if (claim){
+        // Reserved for the FI_CLAIM recv that will carry this context
+        claimed_recvs[context] = msg;
+        unexp_tagged_recvs.erase(it);
+      }
+      return;
+    }
+  }
+  // Only messages that have already arrived are visible to a peek
+  progress.incoming(new FabricMessage(FabricMessage::cq_event{}, context,
+                                      FI_RECV | FI_TAGGED, FI_ENOMSG));
 }
 
 void RecvQueue::matchTaggedRecv(FabricMessage* msg){
@@ -303,7 +368,7 @@ void RecvQueue::matchTaggedRecv(FabricMessage* msg){
     auto tmp = it++;
     TaggedRecv& r = *tmp;
     if (srcMatches(r.src_rank, msg) && matches(msg, r.tag, r.tag_ignore)){
-      finishMatch(r.buf, r.size, msg);
+      finishMatch(r.buf, r.size, r.context, msg);
       tagged_recvs.erase(tmp);
       return;
     }
@@ -311,34 +376,59 @@ void RecvQueue::matchTaggedRecv(FabricMessage* msg){
   unexp_tagged_recvs.push_back(msg);
 }
 
-void RecvQueue::postRecv(uint32_t size, void* buf, uint64_t tag,
-                         uint64_t tag_ignore, bool tagged, uint32_t src_rank){
+int RecvQueue::postRecv(uint32_t size, void* buf, uint64_t tag,
+                        uint64_t tag_ignore, uint64_t flags, uint32_t src_rank,
+                        void* context){
+  bool tagged = flags & FI_TAGGED;
+  if (flags & FI_DISCARD){
+    return -FI_ENOSYS;
+  }
+  if (flags & (FI_PEEK | FI_CLAIM)){
+    if (!tagged){
+      return -FI_ENOSYS;
+    }
+    if (flags & FI_PEEK){
+      peekTagged(tag, tag_ignore, src_rank, context, flags & FI_CLAIM);
+      return 0;
+    }
+    // FI_CLAIM without FI_PEEK: receive the message an earlier
+    // FI_PEEK|FI_CLAIM reserved with this same context
+    auto it = claimed_recvs.find(context);
+    if (it == claimed_recvs.end()){
+      return -FI_EINVAL;
+    }
+    FabricMessage* msg = it->second;
+    claimed_recvs.erase(it);
+    finishMatch(buf, size, context, msg);
+    return 0;
+  }
   if (tagged){
     // it++ in body so we can erase tmp
     for (auto it = unexp_tagged_recvs.begin(); it != unexp_tagged_recvs.end(); ){
       auto tmp = it++;
       FabricMessage* msg = *tmp;
       if (srcMatches(src_rank, msg) && matches(msg, tag, tag_ignore)){
-        finishMatch(buf, size, msg);
+        finishMatch(buf, size, context, msg);
         unexp_tagged_recvs.erase(tmp);
-        return;
+        return 0;
       }
     }
     //nothing matched
-    tagged_recvs.emplace_back(size, buf, tag, tag_ignore, src_rank);
+    tagged_recvs.emplace_back(size, buf, tag, tag_ignore, src_rank, context);
   } else {
     // it++ in body so we can erase tmp
     for (auto it = unexp_recvs.begin(); it != unexp_recvs.end(); ){
       auto tmp = it++;
       FabricMessage* msg = *tmp;
       if (srcMatches(src_rank, msg)){
-        finishMatch(buf, size, msg);
+        finishMatch(buf, size, context, msg);
         unexp_recvs.erase(tmp);
-        return;
+        return 0;
       }
     }
-    recvs.emplace_back(size, buf, src_rank);
+    recvs.emplace_back(size, buf, src_rank, context);
   }
+  return 0;
 }
 
 void RecvQueue::incoming(SST::Iris::sumi::Message* msg){
@@ -352,7 +442,7 @@ void RecvQueue::incoming(SST::Iris::sumi::Message* msg){
         auto tmp = it++;
         Recv& r = *tmp;
         if (srcMatches(r.src_rank, fmsg)){
-          finishMatch(r.buf, r.size, fmsg);
+          finishMatch(r.buf, r.size, r.context, fmsg);
           recvs.erase(tmp);
           return;
         }
