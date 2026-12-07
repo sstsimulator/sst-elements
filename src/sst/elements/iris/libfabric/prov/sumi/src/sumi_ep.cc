@@ -310,9 +310,7 @@ static ssize_t sstmaci_ep_recv(struct fid_ep* ep, void* buf, size_t len, fi_addr
   uint32_t src_rank = (src_addr == FI_ADDR_UNSPEC)
       ? RecvQueue::ANY_SRC
       : ADDR_RANK(src_addr);
-  rq->postRecv(len, buf, tag, tag_ignore, bool(flags & FI_TAGGED), src_rank);
-
-  return 0;
+  return rq->postRecv(len, buf, tag, tag_ignore, flags, src_rank, context);
 }
 
 DIRECT_FN STATIC ssize_t sumi_ep_recv(struct fid_ep *ep, void *buf, size_t len,
@@ -567,11 +565,14 @@ DIRECT_FN STATIC ssize_t sumi_ep_trecvmsg(struct fid_ep *ep,
 					  const struct fi_msg_tagged *msg,
 					  uint64_t flags)
 {
-  if (!msg || msg->iov_count < 1)
+  if (!msg)
     return -FI_EINVAL;
+  // iov_count == 0 is a zero-byte receive; MPICH's FI_PEEK passes
+  // msg_iov=NULL, iov_count=0. (Only the first iov is used.)
+  bool has_iov = msg->iov_count >= 1 && msg->msg_iov;
   return sstmaci_ep_recv(ep,
-                         msg->msg_iov[0].iov_base,
-                         msg->msg_iov[0].iov_len,
+                         has_iov ? msg->msg_iov[0].iov_base : nullptr,
+                         has_iov ? msg->msg_iov[0].iov_len : 0,
                          msg->addr,
                          msg->context,
                          msg->tag,
@@ -606,7 +607,15 @@ DIRECT_FN STATIC ssize_t sumi_ep_tsendmsg(struct fid_ep *ep,
 					  const struct fi_msg_tagged *msg,
 					  uint64_t flags)
 {
-  return -FI_ENOSYS;
+  /* Single-iov only, mirroring sumi_ep_trecvmsg. MPICH ch4 uses this for all
+   * non-inject tagged sends. Completion is always generated (no selective
+   * completion support), so FI_COMPLETION/FI_TRANSMIT_COMPLETE are implied. */
+  if (!msg || msg->iov_count != 1)
+    return msg ? -FI_ENOSYS : -FI_EINVAL;
+  uint64_t imm = (flags & FI_REMOTE_CQ_DATA) ? msg->data : FabricMessage::no_imm_data;
+  return sstmaci_ep_send(ep, msg->msg_iov[0].iov_base, msg->msg_iov[0].iov_len,
+                         msg->addr, msg->context, msg->tag, imm,
+                         FI_TAGGED | (flags & (FI_REMOTE_CQ_DATA | FI_INJECT)));
 }
 
 
@@ -903,14 +912,27 @@ extern "C" DIRECT_FN  int sumi_ep_open(struct fid_domain *domain, struct fi_info
   return FI_SUCCESS;
 }
 
-DIRECT_FN STATIC ssize_t sumi_ep_cancel(fid_t fid, void *context)
-{
-  return -FI_ENOSYS;
-}
-
+// Cancel a posted receive identified by its context. Only receives can be
+// cancelled (sends complete as soon as they are injected). No FI_ECANCELED
+// error completion is generated: the one caller today (MVAPICH2's
+// MPID_nem_ofi_cm_finalize) completes the cancelled requests itself and
+// closes the CQ right after.
 ssize_t sumi_cancel(fid_t fid, void *context)
 {
-  return -FI_ENOSYS;
+  if (!fid || fid->fclass != FI_CLASS_EP) {
+    return -FI_EINVAL;
+  }
+  sumi_fid_ep* ep_impl = (sumi_fid_ep*) fid;
+  if (!ep_impl->recv_cq) {
+    return -FI_ENOENT;
+  }
+  RecvQueue* rq = (RecvQueue*) ep_impl->recv_cq->queue;
+  return rq->cancelRecv(context) ? 0 : -FI_ENOENT;
+}
+
+DIRECT_FN STATIC ssize_t sumi_ep_cancel(fid_t fid, void *context)
+{
+  return sumi_cancel(fid, context);
 }
 
 static int
