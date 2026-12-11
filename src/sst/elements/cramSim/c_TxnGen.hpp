@@ -19,6 +19,7 @@
 
 #include <stdint.h>
 #include <queue>
+#include <sys/types.h>
 
 //SST includes
 #include <sst/core/component.h>
