@@ -69,7 +69,7 @@ class testcase_rdmaNic(SSTTestCase):
     def setUp(self):
         super(type(self), self).setUp()
         # Put test based setup code here. it is called once before every test
-        self._setupRdmaNicTestFiles()
+        # NOTE: The test binaries under app/<dir>/<arch>/ are prebuilt
 
     def tearDown(self):
         # Put test based teardown code here. it is called once after every test
@@ -194,50 +194,8 @@ class testcase_rdmaNic(SSTTestCase):
 ###############################################
 
     def _checkSkipConditions(self):
-        # Check to see if the musl compiler is missing
-        if self._is_musl_compiler_available() == False:
-            self.skipTest("RdmaNic Skipping Test - musl compiler not available")
-
         if testing_check_get_num_ranks() > 1:
             self.skipTest("RdmaNic Skipping Test - ranks > 1 not supported")
 
         if testing_check_get_num_threads() > 1:
             self.skipTest("RdmaNic Skipping Test - threads > 1 not supported")
-
-###
-    def _is_musl_compiler_available(self):
-
-        # Now build the array application
-        cmd = "which mipsel-linux-musl-gcc"
-        rtn = os_command(cmd).run()
-        log_debug("RdmaNic detecting musl compiler [mipsel-linux-musl-gcc] - result = {0}; output =\n{1}".format(rtn.result(), rtn.output()))
-        return rtn.result() == 0
-
-###
-
-    def _setupRdmaNicTestFiles(self):
-        log_debug("_setupRdmaNicTestFiles() Running")
-        test_path = self.get_testsuite_dir()
-        outdir = self.get_test_output_run_dir()
-        tmpdir = self.get_test_output_tmp_dir()
-
-        # Detect if the musl compiler is available
-        if self._is_musl_compiler_available() == False:
-            log_debug("NOTICE: RdmaNic Testing - musl compiler not found")
-            return
-
-        # Walk the directory of source files and try to compile each of them
-        mainsourcedir = "{0}/app".format(test_path)
-
-        # For each subdir under the main source dir call the makefile
-        for f in os.listdir(mainsourcedir):
-            sourcedirpath = "{0}/{1}".format(mainsourcedir, f)
-            makefilepath = "{0}/Makefile".format(sourcedirpath, f)
-            if os.path.isdir(sourcedirpath) and os.path.isfile(makefilepath):
-                log_debug("RdmaNic calling make on makefile {0}".format(makefilepath))
-
-                # Now build the array application
-                cmd = "make"
-                rtn = os_command(cmd, set_cwd=sourcedirpath).run()
-                log_debug("RdmaNic tests source - Make result = {0}; output =\n{1}".format(rtn.result(), rtn.output()))
-                self.assertTrue(rtn.result() == 0, "{0} failed to build properly".format(makefilepath))
