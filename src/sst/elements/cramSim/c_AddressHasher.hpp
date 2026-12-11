@@ -37,6 +37,7 @@
 
 #include <memory>
 #include <map>
+#include <sys/types.h>
 
 // local includes
 //#include "c_BankCommand.hpp"
