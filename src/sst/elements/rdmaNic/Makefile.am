@@ -42,12 +42,17 @@ EXTRA_DIST = \
 	tests/app/rdma/include/base.h \
 	tests/app/rdma/include/rdma.h \
 	tests/app/rdma/msg.c \
+	tests/app/rdma/riscv64/barrier \
+	tests/app/rdma/riscv64/incast \
+	tests/app/rdma/riscv64/incast-v2 \
+	tests/app/rdma/riscv64/msg \
 	tests/app/rdma/riscv64/msg.err.gold \
 	tests/app/rdma/riscv64/msg.out.gold \
 	tests/app/rdma/riscv64/msg.stderr-node0.cpu0.os.gold \
 	tests/app/rdma/riscv64/msg.stderr-node1.cpu0.os.gold \
 	tests/app/rdma/riscv64/msg.stdout-node0.cpu0.os.gold \
 	tests/app/rdma/riscv64/msg.stdout-node1.cpu0.os.gold \
+	tests/app/rdma/riscv64/write \
 	tests/app/rdma/write.c \
 	tests/app/rdma/src/base.c \
 	tests/app/rdma/src/rdma.c \
