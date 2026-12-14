@@ -36,23 +36,23 @@ EXTRA_DIST = \
 	tests/vanadisOS.py \
 	tests/msglen.txt \
 	tests/app/rdma/Makefile \
-	tests/app/rdma/barrier \
 	tests/app/rdma/barrier.c \
-	tests/app/rdma/incast \
 	tests/app/rdma/incast.c \
-	tests/app/rdma/incast-v2 \
 	tests/app/rdma/incast-v2.c \
 	tests/app/rdma/include/base.h \
 	tests/app/rdma/include/rdma.h \
-	tests/app/rdma/msg \
 	tests/app/rdma/msg.c \
+	tests/app/rdma/riscv64/barrier \
+	tests/app/rdma/riscv64/incast \
+	tests/app/rdma/riscv64/incast-v2 \
+	tests/app/rdma/riscv64/msg \
 	tests/app/rdma/riscv64/msg.err.gold \
 	tests/app/rdma/riscv64/msg.out.gold \
 	tests/app/rdma/riscv64/msg.stderr-node0.cpu0.os.gold \
 	tests/app/rdma/riscv64/msg.stderr-node1.cpu0.os.gold \
 	tests/app/rdma/riscv64/msg.stdout-node0.cpu0.os.gold \
 	tests/app/rdma/riscv64/msg.stdout-node1.cpu0.os.gold \
-	tests/app/rdma/write \
+	tests/app/rdma/riscv64/write \
 	tests/app/rdma/write.c \
 	tests/app/rdma/src/base.c \
 	tests/app/rdma/src/rdma.c \
