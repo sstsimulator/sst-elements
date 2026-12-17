@@ -174,8 +174,6 @@ EXTRA_DIST = \
 	tests/test_customcmd.py \
 	tests/testBackendChaining.py \
 	tests/testBackendDelayBuffer.py \
-	tests/testBackendRamulator-1.py \
-	tests/testBackendRamulator-2.py \
 	tests/testBackendRamulator2.py \
 	tests/testBackendReorderRow.py \
 	tests/testBackendReorderSimple.py \
@@ -211,13 +209,10 @@ EXTRA_DIST = \
 	tests/testStdMem-mmio.py \
 	tests/testStdMem-mmio2.py \
 	tests/testStdMem-mmio3.py \
-	tests/ramulator-ddr3.cfg \
 	tests/ramulator2-ddr4.cfg \
 	tests/mhlib.py \
 	tests/refFiles/test_memHA_BackendChaining.out \
 	tests/refFiles/test_memHA_BackendDelayBuffer.out \
-	tests/refFiles/test_memHA_BackendRamulator_1.out \
-	tests/refFiles/test_memHA_BackendRamulator_2.out \
 	tests/refFiles/test_memHA_BackendRamulator2.out \
 	tests/refFiles/test_memHA_BackendReorderRow.out \
 	tests/refFiles/test_memHA_BackendReorderSimple.out \
@@ -405,15 +400,6 @@ nobase_sst_HEADERS = \
 libmemHierarchy_la_LDFLAGS = -module -avoid-version
 libmemHierarchy_la_LIBADD =
 
-if HAVE_RAMULATOR
-libmemHierarchy_la_LDFLAGS += $(RAMULATOR_LDFLAGS)
-libmemHierarchy_la_LIBADD += $(RAMULATOR_LIB)
-libmemHierarchy_la_SOURCES += membackend/ramulatorBackend.cc \
-	membackend/ramulatorBackend.h
-nobase_sst_HEADERS += membackend/ramulatorBackend.h
-AM_CPPFLAGS += $(RAMULATOR_CPPFLAGS) -DHAVE_LIBRAMULATOR
-endif
-
 if HAVE_RAMULATOR2
 libmemHierarchy_la_LDFLAGS += $(RAMULATOR2_LDFLAGS)
 libmemHierarchy_la_LIBADD += $(RAMULATOR2_LIB)
@@ -432,7 +418,6 @@ endif
 AM_CPPFLAGS += $(HMC_FLAG)
 
 install-exec-hook:
-	$(SST_REGISTER_TOOL) RAMULATOR LIBDIR=$(RAMULATOR_LIBDIR)
 	$(SST_REGISTER_TOOL) RAMULATOR2 LIBDIR=$(RAMULATOR2_LIBDIR)
 	$(SST_REGISTER_TOOL) SST_ELEMENT_SOURCE     memHierarchy=$(abs_srcdir)
 	$(SST_REGISTER_TOOL) SST_ELEMENT_TESTS      memHierarchy=$(abs_srcdir)/tests
